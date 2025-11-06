@@ -1,0 +1,28 @@
+# ai_autofix_prompt.yaml
+
+project_name: "{{project_name}}"
+repo_url: "{{github_repo_url}}"
+error_log: |
+  {{error_log}}
+
+task: >
+  Analyze the provided error log, locate the cause of the issue
+  in the repository {{github_repo_url}}, and generate a corrected
+  code patch. Ensure the fix compiles and passes existing tests.
+  Return a concise explanation and the updated code snippet.
+
+on_success:
+  - send_email:
+      to: "{{uploader_email}}"
+      subject: "✅ Auto-fix Completed for {{project_name}}"
+      body: |
+        The detected issue has been automatically fixed.
+        Commit: {{commit_url}}
+        Summary: {{fix_summary}}
+
+  - send_email:
+      to: "{{error_reporter_email}}"
+      subject: "Fix Deployed for Your Reported Error in {{project_name}}"
+      body: |
+        The issue you reported has been resolved automatically.
+        Details: {{commit_url}}

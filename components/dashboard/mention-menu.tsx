@@ -93,12 +93,10 @@ const categories: MentionCategory[] = [
 
 export function MentionMenu({ isOpen, onClose, onSelect, searchQuery }: MentionMenuProps) {
   const [selectedCategory, setSelectedCategory] = useState<string | null>(null)
-  const [filteredCategories, setFilteredCategories] = useState(categories)
-
-  useEffect(() => {
-    if (searchQuery) {
-      // Filter categories and items based on search query
-      const filtered = categories
+  
+  // Compute filtered categories directly without useEffect to avoid cascading renders
+  const filteredCategories = searchQuery
+    ? categories
         .map((category) => ({
           ...category,
           items: category.items?.filter(
@@ -108,11 +106,7 @@ export function MentionMenu({ isOpen, onClose, onSelect, searchQuery }: MentionM
           ),
         }))
         .filter((category) => category.items && category.items.length > 0)
-      setFilteredCategories(filtered)
-    } else {
-      setFilteredCategories(categories)
-    }
-  }, [searchQuery])
+    : categories
 
   if (!isOpen) return null
 

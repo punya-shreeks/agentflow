@@ -63,6 +63,15 @@ export function IntegrationsContent() {
 
       const data = await response.json()
 
+      try {
+        const { addAuditEvent } = await import("@/lib/audit-log")
+        addAuditEvent({
+          type: "integration_connected",
+          actor: { id: entityId },
+          target: { id: app.id, type: "integration", name: app.name },
+        })
+      } catch {}
+
       if (data.redirectUrl) {
         const popup = window.open(data.redirectUrl, "oauth", "width=600,height=700")
 
@@ -92,6 +101,15 @@ export function IntegrationsContent() {
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ connectionId: connection.id }),
         })
+
+        try {
+          const { addAuditEvent } = await import("@/lib/audit-log")
+          addAuditEvent({
+            type: "integration_disconnected",
+            actor: { id: entityId },
+            target: { id: appId, type: "integration" },
+          })
+        } catch {}
 
         setConnectedApps((prev) => {
           const next = new Set(prev)

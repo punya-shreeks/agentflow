@@ -16,17 +16,25 @@ export default function ChatHistoryPage() {
   const [chatHistory, setChatHistory] = useState<Chat[]>([])
   const [hoveredChatId, setHoveredChatId] = useState<string | null>(null)
 
-  // Load chats on mount
-  useEffect(() => {
-    loadChats()
-  }, [])
-
   const loadChats = () => {
     const chats = getAllChats()
     setChatHistory(chats)
   }
 
-  const filteredChats = chatHistory.filter((chat) => chat.title.toLowerCase().includes(searchQuery.toLowerCase()))
+  // Load chats on mount
+  useEffect(() => {
+    loadChats()
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
+
+  // Search across titles and message contents
+  const filteredChats = chatHistory.filter((chat) => {
+    const q = searchQuery.toLowerCase()
+    if (!q) return true
+    const inTitle = chat.title.toLowerCase().includes(q)
+    const inMessages = (chat.messages || []).some((m) => (m.content || "").toLowerCase().includes(q))
+    return inTitle || inMessages
+  })
 
   const handleChatClick = (chatId: string) => {
     router.push(`/dashboard?chat=${chatId}`)

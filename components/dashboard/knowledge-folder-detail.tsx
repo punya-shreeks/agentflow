@@ -7,6 +7,7 @@ import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Search, MoreHorizontal, Settings, Users, Upload, FileText, Loader2, Eye, Trash2 } from "lucide-react"
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu"
+import { suggestSemanticLinks, detectOutdated } from "@/lib/semantic"
 
 interface KnowledgeFile {
   id: string
@@ -249,6 +250,57 @@ export function KnowledgeFolderDetail({ folderId, folderName, folderDescription 
               ))}
             </div>
           )}
+        </div>
+
+        {/* Insights: Semantic Links and Outdated */}
+        <div className="mt-6 grid md:grid-cols-2 gap-4">
+          <div className="border rounded-lg p-4">
+            <h3 className="text-sm font-semibold mb-2">Semantic links</h3>
+            {(() => {
+              const links = suggestSemanticLinks(files.map(f => ({ id: f.id, name: f.name, uploadedAt: f.uploadedAt })))
+              if (links.length === 0) return <div className="text-sm text-muted-foreground">No related files detected yet.</div>
+              return (
+                <ul className="text-sm space-y-1">
+{links.slice(0, 6).map((l) => (
+                    <li key={`${l.a}-${l.b}`} className="flex items-center justify-between">
+                      <button
+                        className="truncate text-left hover:underline"
+                        onClick={() => {
+                          const name = files.find(f => f.id === l.b)?.name || ""
+                          const base = name.replace(/\.[^.]+$/, "")
+                          setSearchQuery(base)
+                        }}
+                        title="Filter to related files"
+                      >
+                        {files.find(f => f.id === l.a)?.name} ↔ {files.find(f => f.id === l.b)?.name}
+                      </button>
+                      <span className="text-xs text-muted-foreground">{Math.round(l.score*100)}%</span>
+                    </li>
+                  ))}
+                </ul>
+              )
+            })()}
+          </div>
+          <div className="border rounded-lg p-4">
+            <h3 className="text-sm font-semibold mb-2">Outdated content</h3>
+            {(() => {
+              const ids = detectOutdated(files.map(f => ({ id: f.id, name: f.name, uploadedAt: f.uploadedAt })))
+              if (ids.length === 0) return <div className="text-sm text-muted-foreground">All content looks up-to-date.</div>
+              return (
+                <ul className="text-sm space-y-1">
+                  {ids.slice(0, 6).map((id) => (
+                    <li key={id} className="flex items-center justify-between">
+                      <span className="truncate">{files.find(f => f.id === id)?.name}</span>
+<button className="text-xs text-blue-600 hover:underline" onClick={() => {
+                        const n = files.find(f => f.id === id)?.name || ""
+                        setSearchQuery("update:" + n.replace(/\.[^.]+$/, ""))
+                      }}>Suggest update</button>
+                    </li>
+                  ))}
+                </ul>
+              )
+            })()}
+          </div>
         </div>
       </div>
     </div>

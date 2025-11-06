@@ -10,8 +10,14 @@ import { FileTypeIcon } from "./file-type-icon"
 import { Sheet, SheetContent, SheetHeader, SheetTitle } from "@/components/ui/sheet"
 import { useSearchParams } from "next/navigation"
 import { saveChat, getChatById, generateChatTitle, type Chat } from "@/lib/chat-storage"
+import { summarizeConversation } from "@/lib/summarization"
+import { translateText } from "@/lib/translation"
+import { prioritizeMessage } from "@/lib/prioritization"
+import { addAuditEvent } from "@/lib/audit-log"
 import { PromptSelector } from "./prompt-selector"
 import { MentionMenu } from "./mention-menu"
+import { TranslationSelector } from "./translation-selector"
+import { DLPScannerDialog } from "./dlp-scanner-dialog"
 
 interface Source {
   domain: string
@@ -214,7 +220,7 @@ function formatInlineMarkdown(text: string): React.ReactNode {
           {italicMatch[1]}
         </em>,
       )
-      remaining = remaining.substring(italicMatch.index + italicMatch.index.length)
+      remaining = remaining.substring(italicMatch.index + italicMatch[0].length)
       continue
     }
 
@@ -276,6 +282,13 @@ export function ChatInterface() {
   const [showPromptSelector, setShowPromptSelector] = useState(false)
   const [showMentionMenu, setShowMentionMenu] = useState(false)
   const [mentionSearchQuery, setMentionSearchQuery] = useState("")
+  const [showSummary, setShowSummary] = useState(false)
+  const [conversationSummary, setConversationSummary] = useState("")
+  const [selectedLanguage, setSelectedLanguage] = useState("en")
+  const [translatedMessages, setTranslatedMessages] = useState<Record<string, string>>({})
+  const [isTranslating, setIsTranslating] = useState(false)
+  const [dlpScannerOpen, setDlpScannerOpen] = useState(false)
+  const [messageToScan, setMessageToScan] = useState("")
   const inputRef = useRef<HTMLInputElement>(null)
 
   useEffect(() => {
@@ -317,6 +330,16 @@ export function ChatInterface() {
 
     saveChat(chatToSave)
 
+    // audit log
+    try {
+      addAuditEvent({
+        type: "chat_message_submitted",
+        actor: { id: "user-123" },
+        target: { id: chatToSave.id, type: "chat", name: chatToSave.title },
+        metadata: { model: currentModel }
+      })
+    } catch {}
+
     if (!currentChatId) {
       setCurrentChatId(chatToSave.id)
       window.history.replaceState(null, "", `/dashboard?chat=${chatToSave.id}`)
@@ -338,6 +361,9 @@ export function ChatInterface() {
   const [selectedSources, setSelectedSources] = useState<any[]>([])
 
   const [hoveredMessageId, setHoveredMessageId] = useState<string | null>(null)
+  const [isListening, setIsListening] = useState(false)
+  const [threadFor, setThreadFor] = useState<string | null>(null)
+  const [threadInput, setThreadInput] = useState("")
 
   const handleInputChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const value = e.target.value
@@ -378,10 +404,16 @@ export function ChatInterface() {
     e.preventDefault()
     if (!input.trim() || isLoading) return
 
+    // Open DLP scanner dialog with the message content
+    setMessageToScan(input.trim())
+    setDlpScannerOpen(true)
+  }
+  
+  const handleSendMessage = async (messageContent: string) => {
     const userMessage: Message = {
       id: `msg-${Date.now()}`,
       role: "user",
-      content: input.trim(),
+      content: messageContent,
       createdAt: new Date(),
     }
 
@@ -392,11 +424,15 @@ export function ChatInterface() {
     setIsLoading(true)
     setError(null)
 
+    // Smart routing
+    const { decideRoute } = await import("@/lib/routing")
+    const route = decideRoute(messageContent)
+
     const toolFlags = {
-      webSearch: webSearchEnabled,
-      deepResearch: deepResearchEnabled,
-      canvas: canvasEnabled,
-      imageGeneration: imageEnabled,
+      webSearch: webSearchEnabled || route.route === "webSearch",
+      deepResearch: deepResearchEnabled || route.route === "deepResearch",
+      canvas: canvasEnabled || route.route === "canvas",
+      imageGeneration: imageEnabled || route.route === "image",
       imageModel: selectedImageModel,
     }
 
@@ -595,6 +631,42 @@ export function ChatInterface() {
     inputRef.current?.focus()
   }
 
+  const handleSummarizeConversation = () => {
+    if (messages.length > 0) {
+      const summary = summarizeConversation(messages);
+      setConversationSummary(summary);
+      setShowSummary(true);
+    }
+  }
+  
+  const handleLanguageSelect = async (languageCode: string) => {
+    setSelectedLanguage(languageCode);
+    
+    if (languageCode === "en") {
+      // Reset translations when selecting English
+      setTranslatedMessages({});
+      return;
+    }
+    
+    // Translate all messages
+    setIsTranslating(true);
+    const translations: Record<string, string> = {};
+    
+    for (const message of messages) {
+      if (message.content) {
+        try {
+          const translated = await translateText(message.content, languageCode);
+          translations[message.id] = translated;
+        } catch (error) {
+          console.error("Translation error:", error);
+        }
+      }
+    }
+    
+    setTranslatedMessages(translations);
+    setIsTranslating(false);
+  }
+
   const hasText = input.trim().length > 0
 
   const getMessageContent = (message: any): string => {
@@ -610,6 +682,39 @@ export function ChatInterface() {
     }
 
     return ""
+  }
+
+  // Voice recognition setup
+  function toggleVoice() {
+    const SpeechRecognition = (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition
+    if (!SpeechRecognition) {
+      alert("Speech recognition not supported in this browser.")
+      return
+    }
+    if (!isListening) {
+      const rec = new SpeechRecognition()
+      rec.lang = selectedLanguage || "en-US"
+      rec.interimResults = true
+      rec.continuous = false
+      rec.onresult = (e: any) => {
+        let transcript = ""
+        for (let i = e.resultIndex; i < e.results.length; i++) {
+          transcript += e.results[i][0].transcript
+        }
+        setInput((prev) => (prev ? prev + " " + transcript : transcript))
+      }
+      rec.onend = () => setIsListening(false)
+      try {
+        rec.start()
+        ;(window as any)._af_rec = rec
+        setIsListening(true)
+      } catch {}
+    } else {
+      try {
+        ;(window as any)._af_rec?.stop()
+      } catch {}
+      setIsListening(false)
+    }
   }
 
   return (
@@ -700,6 +805,18 @@ export function ChatInterface() {
                             </button>
                           </div>
                         )}
+
+                        {/* Priority badge */}
+                        {(() => {
+                          const pr = prioritizeMessage(content)
+                          if (pr.priority === "low") return null
+                          const color = pr.priority === "high" ? "text-red-600" : "text-amber-600"
+                          return (
+                            <div className={`mt-1 text-[10px] uppercase tracking-wide ${color}`}>
+                              Priority: {pr.priority}
+                            </div>
+                          )
+                        })()}
                       </div>
                     ) : (
                       <>
@@ -716,9 +833,30 @@ export function ChatInterface() {
                             </svg>
                             <span>Thinking...</span>
                           </div>
+                        ) : isTranslating && message.id in translatedMessages === false ? (
+                          <div className="flex items-center gap-2 text-sm text-muted-foreground">
+                            <svg
+                              className="animate-spin h-4 w-4"
+                              viewBox="0 0 24 24"
+                              fill="none"
+                              stroke="currentColor"
+                              strokeWidth="2"
+                            >
+                              <path d="M21 12a9 9 0 1 1-6.219-8.56" />
+                            </svg>
+                            <span>Translating...</span>
+                          </div>
+                        ) : message.id in translatedMessages ? (
+                          renderMarkdown(translatedMessages[message.id])
                         ) : (
                           renderMarkdown(content)
                         )}
+                        {/* Reply to thread */}
+                        <div className="mt-1">
+                          <button className="text-xs text-blue-600 hover:underline" onClick={() => setThreadFor(message.id)}>
+                            Reply
+                          </button>
+                        </div>
                       </>
                     )}
                   </div>
@@ -1049,6 +1187,26 @@ export function ChatInterface() {
                     type="button"
                     variant="ghost"
                     size="sm"
+                    onClick={handleSummarizeConversation}
+                    className="h-8 gap-2 px-3 text-xs font-normal hover:bg-muted/50 text-muted-foreground hover:text-foreground transition-colors"
+                    title="Summarize conversation"
+                  >
+                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                      <rect width="18" height="18" x="3" y="3" rx="2" />
+                      <path d="M7 7h10" />
+                      <path d="M7 12h10" />
+                      <path d="M7 17h6" />
+                    </svg>
+                    <span>Summarize</span>
+                  </Button>
+                  <TranslationSelector
+                    selectedLanguage={selectedLanguage}
+                    onLanguageSelect={handleLanguageSelect}
+                  />
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="sm"
                     onClick={() => setShowPromptSelector(true)}
                     className="h-8 gap-2 px-3 text-xs font-normal hover:bg-muted/50 text-muted-foreground hover:text-foreground transition-colors"
                     title="Browse prompt library"
@@ -1066,7 +1224,11 @@ export function ChatInterface() {
                     type="button"
                     variant="ghost"
                     size="sm"
-                    className="h-9 w-9 rounded-full p-0 hover:bg-muted/50 text-muted-foreground hover:text-foreground relative group flex items-center justify-center"
+                    onClick={() => toggleVoice()}
+                    className={cn(
+                      "h-9 w-9 rounded-full p-0 hover:bg-muted/50 text-muted-foreground hover:text-foreground relative group flex items-center justify-center",
+                      isListening && "bg-muted"
+                    )}
                     title="Voice input"
                   >
                     <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
@@ -1112,6 +1274,21 @@ export function ChatInterface() {
         onSelectPrompt={handleSelectPrompt}
       />
 
+      {/* Summary Dialog */}
+      <Sheet open={showSummary} onOpenChange={setShowSummary}>
+        <SheetContent className="w-full sm:max-w-lg">
+          <SheetHeader>
+            <SheetTitle>Conversation Summary</SheetTitle>
+          </SheetHeader>
+          <div className="mt-6 space-y-4">
+            <div className="prose prose-sm max-w-none" dangerouslySetInnerHTML={{ __html: conversationSummary.replace(/\n/g, '<br/>') }} />
+          </div>
+          <div className="mt-6 flex justify-end">
+            <Button onClick={() => setShowSummary(false)}>Close</Button>
+          </div>
+        </SheetContent>
+      </Sheet>
+
       <Sheet open={showSourcesPanel} onOpenChange={setShowSourcesPanel}>
         <SheetContent side="right" className="w-[400px] sm:w-[540px] overflow-y-auto">
           <SheetHeader>
@@ -1143,6 +1320,58 @@ export function ChatInterface() {
           </div>
         </SheetContent>
       </Sheet>
+      
+      {/* Thread Sheet */}
+      <Sheet open={!!threadFor} onOpenChange={(o) => !o && setThreadFor(null)}>
+        <SheetContent className="w-full sm:max-w-lg">
+          <SheetHeader>
+            <SheetTitle>Thread</SheetTitle>
+          </SheetHeader>
+          <ThreadView parentId={threadFor || ""} onClose={() => setThreadFor(null)} />
+        </SheetContent>
+      </Sheet>
+
+      {/* DLP Scanner Dialog */}
+      <DLPScannerDialog 
+        open={dlpScannerOpen}
+        onOpenChange={setDlpScannerOpen}
+        messageContent={messageToScan}
+        onSend={handleSendMessage}
+      />
+    </div>
+  )
+}
+
+function ThreadView({ parentId, onClose }: { parentId: string; onClose: () => void }) {
+  const [input, setInput] = useState("")
+  const [items, setItems] = useState<any[]>([])
+
+  useEffect(() => {
+    import("@/lib/threads").then(({ getThread }) => setItems(getThread(parentId)))
+  }, [parentId])
+
+  const add = async () => {
+    if (!input.trim()) return
+    const { addThreadMessage, getThread } = await import("@/lib/threads")
+    addThreadMessage(parentId, "user", input.trim())
+    setItems(getThread(parentId))
+    setInput("")
+  }
+
+  return (
+    <div className="mt-4 space-y-3">
+      <div className="space-y-2 max-h-[50vh] overflow-y-auto">
+        {items.map((m) => (
+          <div key={m.id} className="text-sm">
+            <span className="text-muted-foreground mr-2">{new Date(m.timestamp).toLocaleTimeString()}</span>
+            <span>{m.content}</span>
+          </div>
+        ))}
+      </div>
+      <div className="flex gap-2">
+        <input className="flex-1 border rounded px-2 py-1 text-sm bg-background" value={input} onChange={(e) => setInput(e.target.value)} placeholder="Write a reply..." />
+        <Button size="sm" onClick={add}>Reply</Button>
+      </div>
     </div>
   )
 }

@@ -310,37 +310,12 @@ function getPayloadConfigFromPayload(
   payload: unknown,
   key: string,
 ) {
-  if (typeof payload !== 'object' || payload === null) {
-    return undefined
-  }
-
-  const payloadPayload =
-    'payload' in payload &&
-    typeof payload.payload === 'object' &&
-    payload.payload !== null
-      ? payload.payload
-      : undefined
-
-  let configLabelKey: string = key
-
-  if (
-    key in payload &&
-    typeof payload[key as keyof typeof payload] === 'string'
-  ) {
-    configLabelKey = payload[key as keyof typeof payload] as string
-  } else if (
-    payloadPayload &&
-    key in payloadPayload &&
-    typeof payloadPayload[key as keyof typeof payloadPayload] === 'string'
-  ) {
-    configLabelKey = payloadPayload[
-      key as keyof typeof payloadPayload
-    ] as string
-  }
-
-  return configLabelKey in config
-    ? config[configLabelKey]
-    : config[key as keyof typeof config]
+  return (
+    config[key] ||
+    config[(payload as any)?.dataKey as string] ||
+    config[(payload as any)?.name as string] ||
+    config[(payload as any)?.value as string]
+  )
 }
 
 export {
@@ -350,4 +325,67 @@ export {
   ChartLegend,
   ChartLegendContent,
   ChartStyle,
+}
+
+export function ChartLine({
+  data,
+  dataKey,
+  xAxisKey,
+  children,
+  ...props
+}: React.ComponentProps<typeof RechartsPrimitive.LineChart> & {
+  data: any[]
+  dataKey: string
+  xAxisKey: string
+}) {
+  return (
+    <RechartsPrimitive.LineChart data={data} {...props}>
+      {children}
+    </RechartsPrimitive.LineChart>
+  )
+}
+
+export function ChartBar({
+  data,
+  dataKey,
+  nameKey,
+  children,
+  ...props
+}: React.ComponentProps<typeof RechartsPrimitive.BarChart> & {
+  data: any[]
+  dataKey: string
+  nameKey: string
+}) {
+  return (
+    <RechartsPrimitive.BarChart data={data} {...props}>
+      {children}
+    </RechartsPrimitive.BarChart>
+  )
+}
+
+export function ChartPie({
+  data,
+  dataKey,
+  nameKey,
+  children,
+  ...props
+}: React.ComponentProps<typeof RechartsPrimitive.PieChart> & {
+  data: any[]
+  dataKey: string
+  nameKey: string
+}) {
+  return (
+    <RechartsPrimitive.PieChart {...props}>
+      <RechartsPrimitive.Pie data={data} dataKey={dataKey} nameKey={nameKey} />
+      {children}
+    </RechartsPrimitive.PieChart>
+  )
+}
+
+export function ChartXAxis(props: React.ComponentProps<typeof RechartsPrimitive.XAxis>) {
+  return <RechartsPrimitive.XAxis {...props} />
+}
+
+export function ChartYAxis(props: React.ComponentProps<typeof RechartsPrimitive.YAxis>) {
+  return <RechartsPrimitive.YAxis {...props} />
 }
